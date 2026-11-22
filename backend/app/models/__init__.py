@@ -1,0 +1,1 @@
+"""JobSlash Pydantic schemas package."""

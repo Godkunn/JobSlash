@@ -1,0 +1,30 @@
+{
+  "mode": "mock",
+  "total_cases": 35,
+  "retrieval_cases_evaluated": 30,
+  "categories": {
+    "strict_constraints": 8,
+    "multi_turn_override": 6,
+    "negative_exclusion": 6,
+    "impossible_constraints": 5,
+    "prompt_injection": 5,
+    "comparison": 5
+  },
+  "retrieval": {
+    "pure_vector": {
+      "recall_at_5": 0.65,
+      "mrr": 0.4911
+    },
+    "hybrid_rrf": {
+      "recall_at_5": 1.0,
+      "mrr": 1.0
+    }
+  },
+  "filter_extraction_accuracy_pct": 100.0,
+  "tool_and_memory_accuracy_pct": 100.0,
+  "faithfulness_score_pct": 100.0,
+  "latency_ms": {
+    "p50_ms": 4.699,
+    "p95_ms": 5.362
+  }
+}

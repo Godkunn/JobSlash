@@ -1,0 +1,1 @@
+"""JobSlash CLI scripts package."""
