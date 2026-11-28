@@ -10,8 +10,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.chat import router as chat_router
+from app.api.hunter import router as hunter_router
 from app.api.jobs import router as jobs_router
 from app.api.memory import router as memory_router
+from app.api.resume import router as resume_router
 from app.api.system import router as system_router
 from app.config import get_settings
 from app.db.database import dispose_engine
@@ -69,6 +71,8 @@ def create_app() -> FastAPI:
     application.include_router(jobs_router)
     application.include_router(memory_router)
     application.include_router(system_router)
+    application.include_router(resume_router)
+    application.include_router(hunter_router)
 
     return application
 

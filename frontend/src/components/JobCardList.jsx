@@ -11,6 +11,7 @@ import {
   ExternalLink,
   CheckCircle2,
   BarChart3,
+  FileCode2,
 } from "lucide-react";
 
 function formatInrSalary(job) {
@@ -58,46 +59,52 @@ function ScoreBreakdownBar({ score_breakdown, match_score }) {
   const recencyVal = sb?.recency_boost ?? 0;
   const skillVal = sb?.skill_overlap ?? 0;
   const affinityVal = sb?.affinity_boost ?? 0;
-  const pct = Math.min(100, Math.max(5, Math.round((finalScore || 0) * 100)));
+
+  const numericScore = Number(finalScore ?? 0);
+  const rawPct = numericScore <= 1 ? numericScore * 100 : numericScore;
+  const pct = Math.min(100, Math.max(0, rawPct));
+  const barWidth = Math.min(100, Math.max(4, pct));
 
   return (
-    <div className="mt-3 rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5 text-[11px]">
-      <div className="flex items-center justify-between text-slate-300 mb-1.5">
-        <span className="inline-flex items-center gap-1 font-medium text-indigo-300">
-          <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
-          <span>Match Score Breakdown</span>
+    <div className="mt-2.5 rounded-lg border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/80 dark:bg-zinc-950/70 p-2.5 text-[11px]">
+      <div className="flex items-center justify-between text-zinc-700 dark:text-zinc-300 mb-1.5">
+        <span className="inline-flex items-center gap-1 font-medium text-violet-600 dark:text-violet-300">
+          <BarChart3 className="h-3.5 w-3.5 text-violet-500 dark:text-violet-400" />
+          <span>Match Score</span>
         </span>
-        <span className="font-mono font-semibold text-emerald-400">
-          {((finalScore || 0) * 100).toFixed(1)}%
+        <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+          {pct.toFixed(1)}%
         </span>
       </div>
 
-      <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden mb-2">
+      <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden mb-2">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 transition-all"
-          style={{ width: `${pct}%` }}
+          className="h-full rounded-full bg-gradient-to-r from-violet-500 to-emerald-400 transition-all"
+          style={{ width: `${barWidth}%` }}
         />
       </div>
 
       {sb && (
-        <div className="grid grid-cols-4 gap-1.5 text-[10px] text-slate-400 font-mono">
-          <div className="rounded bg-slate-900/80 px-1.5 py-1 border border-slate-800/60">
-            <span className="block text-slate-500">RRF</span>
-            <span className="text-slate-200">{Number(rrfVal).toFixed(2)}</span>
+        <div className="grid grid-cols-4 gap-1.5 text-[10px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
+          <div className="rounded bg-white dark:bg-zinc-900/90 px-1.5 py-1 border border-zinc-200/70 dark:border-zinc-800/70">
+            <span className="block text-zinc-400 dark:text-zinc-500">RRF</span>
+            <span className="text-zinc-800 dark:text-zinc-200">{Number(rrfVal).toFixed(2)}</span>
           </div>
-          <div className="rounded bg-slate-900/80 px-1.5 py-1 border border-slate-800/60">
-            <span className="block text-slate-500">Skills</span>
-            <span className="text-emerald-300">{Number(skillVal).toFixed(2)}</span>
+          <div className="rounded bg-white dark:bg-zinc-900/90 px-1.5 py-1 border border-zinc-200/70 dark:border-zinc-800/70">
+            <span className="block text-zinc-400 dark:text-zinc-500">Skills</span>
+            <span className="text-emerald-600 dark:text-emerald-300">{Number(skillVal).toFixed(2)}</span>
           </div>
-          <div className="rounded bg-slate-900/80 px-1.5 py-1 border border-slate-800/60">
-            <span className="block text-slate-500">Recency</span>
-            <span className="text-cyan-300">{Number(recencyVal).toFixed(2)}</span>
+          <div className="rounded bg-white dark:bg-zinc-900/90 px-1.5 py-1 border border-zinc-200/70 dark:border-zinc-800/70">
+            <span className="block text-zinc-400 dark:text-zinc-500">Recency</span>
+            <span className="text-cyan-600 dark:text-cyan-300">{Number(recencyVal).toFixed(2)}</span>
           </div>
-          <div className="rounded bg-slate-900/80 px-1.5 py-1 border border-slate-800/60">
-            <span className="block text-slate-500">Affinity</span>
+          <div className="rounded bg-white dark:bg-zinc-900/90 px-1.5 py-1 border border-zinc-200/70 dark:border-zinc-800/70">
+            <span className="block text-zinc-400 dark:text-zinc-500">Affinity</span>
             <span
               className={
-                affinityVal >= 0 ? "text-amber-300" : "text-rose-400"
+                affinityVal >= 0
+                  ? "text-amber-600 dark:text-amber-300"
+                  : "text-rose-500 dark:text-rose-400"
               }
             >
               {affinityVal >= 0 ? "+" : ""}
@@ -115,6 +122,7 @@ export default function JobCardList({
   savedJobIds,
   dismissedJobIds,
   onFeedback,
+  onTailorJob,
   isFeedLoading,
   searchLabel,
 }) {
@@ -123,50 +131,50 @@ export default function JobCardList({
   );
 
   return (
-    <div className="flex flex-col h-full rounded-2xl border border-slate-800/90 bg-slate-900/60 backdrop-blur-sm overflow-hidden shadow-xl">
+    <div className="flex flex-col h-full rounded-xl border border-zinc-200 dark:border-zinc-800/90 bg-white dark:bg-zinc-900/70 overflow-hidden shadow-sm">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3 bg-slate-900/90">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30">
-            <Briefcase className="h-4 w-4 text-emerald-400" />
+      <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800/80 px-4 py-2.5 bg-zinc-50/70 dark:bg-zinc-900/90">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30">
+            <Briefcase className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">
+          <div className="min-w-0">
+            <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
               {searchLabel || "Ranked Tech Roles"}
             </h2>
-            <p className="text-[11px] text-slate-400">
-              Showing {visibleJobs.length} active role{visibleJobs.length === 1 ? "" : "s"}
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+              {visibleJobs.length} active role{visibleJobs.length === 1 ? "" : "s"}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Cards container */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+      {/* Cards */}
+      <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
         {isFeedLoading ? (
           <div className="space-y-3">
             {[1, 2, 3, 4].map((n) => (
               <div
                 key={n}
-                className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 animate-pulse space-y-3"
+                className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 p-3.5 animate-pulse space-y-2.5"
               >
-                <div className="h-4 w-2/3 rounded bg-slate-800" />
-                <div className="h-3 w-1/3 rounded bg-slate-800" />
+                <div className="h-4 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
+                <div className="h-3 w-1/3 rounded bg-zinc-200 dark:bg-zinc-800" />
                 <div className="flex gap-2">
-                  <div className="h-5 w-16 rounded-full bg-slate-800" />
-                  <div className="h-5 w-16 rounded-full bg-slate-800" />
+                  <div className="h-5 w-16 rounded-full bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="h-5 w-16 rounded-full bg-zinc-200 dark:bg-zinc-800" />
                 </div>
               </div>
             ))}
           </div>
         ) : visibleJobs.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center py-12 px-4 space-y-2">
-            <Briefcase className="h-8 w-8 text-slate-600" />
-            <h3 className="text-sm font-medium text-slate-300">
+            <Briefcase className="h-7 w-7 text-zinc-400 dark:text-zinc-600" />
+            <h3 className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
               No matching roles in current view
             </h3>
-            <p className="text-xs text-slate-500 max-w-xs">
-              Try relaxing salary, location, or keyword exclusions in the chat to broaden hybrid search results.
+            <p className="text-xs text-zinc-500 max-w-xs">
+              Try relaxing salary, location, or keyword exclusions in Copilot to broaden hybrid search results.
             </p>
           </div>
         ) : (
@@ -181,58 +189,63 @@ export default function JobCardList({
             const allSkills = Array.isArray(job.skills) ? job.skills : [];
 
             return (
-              <div
+              <article
                 key={job.id || index}
-                className="group rounded-xl border border-slate-800/90 bg-slate-900/90 p-4 hover:border-indigo-500/50 transition-all shadow-sm"
+                className="group rounded-xl border border-zinc-200 dark:border-zinc-800/90 bg-white dark:bg-zinc-900/90 p-3.5 hover:border-violet-500/50 transition-all shadow-sm"
               >
-                {/* Top row: Rank + Title + Actions */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center justify-center rounded-md bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-indigo-300">
+                {/* Top Row */}
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="inline-flex items-center justify-center rounded-md bg-violet-500/10 border border-violet-500/25 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-violet-600 dark:text-violet-300 tabular-nums">
                         #{index + 1}
                       </span>
-                      <h3 className="text-sm font-semibold text-slate-100 group-hover:text-indigo-300 transition-colors">
+                      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors">
                         {job.title}
                       </h3>
+                      {job.role_type === "internship" && (
+                        <span className="rounded-md bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-600 dark:text-emerald-300">
+                          Intern
+                        </span>
+                      )}
                       {job.experience_level && (
-                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] uppercase tracking-wider text-slate-300 border border-slate-700/70">
+                        <span className="rounded-md bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700/70">
                           {job.experience_level}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-3 flex-wrap text-xs text-slate-400">
-                      <span className="inline-flex items-center gap-1 font-medium text-slate-300">
-                        <Building2 className="h-3.5 w-3.5 text-slate-400" />
+                    <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-xs text-zinc-500 dark:text-zinc-400">
+                      <span className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300">
+                        <Building2 className="h-3.5 w-3.5 text-zinc-400" />
                         {job.company}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                        <MapPin className="h-3.5 w-3.5 text-zinc-400" />
                         {job.location || "Flexible"}
                       </span>
                       {job.is_remote && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                          <Globe className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
+                          <Globe className="h-2.5 w-2.5" />
                           Remote
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Save & Dismiss buttons */}
+                  {/* Save & Dismiss */}
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => onFeedback(job.id, "save")}
                       title="Save role to boost similar jobs"
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         isSaved
-                          ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
-                          : "border-slate-700/80 bg-slate-800/70 text-slate-300 hover:border-indigo-500/50 hover:text-indigo-300"
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                          : "border-zinc-200 dark:border-zinc-700/80 bg-zinc-50 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 hover:border-violet-500/50 hover:text-violet-600 dark:hover:text-violet-300"
                       }`}
                     >
-                      <Bookmark className="h-3.5 w-3.5" />
+                      <Bookmark className="h-3 w-3" />
                       <span>{isSaved ? "Saved" : "Save"}</span>
                     </button>
 
@@ -240,48 +253,48 @@ export default function JobCardList({
                       type="button"
                       onClick={() => onFeedback(job.id, "dismiss")}
                       title="Dismiss role"
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-800/70 p-1.5 text-slate-400 hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300 transition-colors"
+                      className="inline-flex items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-700/80 bg-zinc-50 dark:bg-zinc-800/70 p-1.5 text-zinc-400 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-500 dark:hover:text-rose-300 transition-colors"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3 w-3" />
                     </button>
                   </div>
                 </div>
 
-                {/* Meta row: Salary + Posted + Source */}
-                <div className="mt-2.5 flex items-center gap-4 flex-wrap text-xs text-slate-400">
-                  <span className="inline-flex items-center gap-1 font-medium text-amber-300/90">
-                    <IndianRupee className="h-3.5 w-3.5" />
+                {/* Meta Row */}
+                <div className="mt-2 flex items-center gap-3.5 flex-wrap text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-300 tabular-nums">
+                    <IndianRupee className="h-3 w-3" />
                     {formatInrSalary(job)}
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-slate-500" />
+                    <Clock className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
                     {formatPostedAgo(job.posted_at)}
                   </span>
                   {job.source && (
-                    <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-mono text-slate-400">
+                    <span className="rounded bg-zinc-100 dark:bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
                       via {job.source}
                     </span>
                   )}
                 </div>
 
-                {/* Skills chips */}
+                {/* Skills */}
                 {(allSkills.length > 0 || matchedSkills.length > 0) && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {allSkills.map((skill) => {
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {allSkills.slice(0, 10).map((skill) => {
                       const isMatch = matchedLower.has(
                         String(skill).toLowerCase()
                       );
                       return (
                         <span
                           key={skill}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium border ${
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border ${
                             isMatch
-                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                              : "border-slate-700/70 bg-slate-800/70 text-slate-300"
+                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              : "border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-600 dark:text-zinc-300"
                           }`}
                         >
                           {isMatch && (
-                            <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-500 dark:text-emerald-400" />
                           )}
                           {skill}
                         </span>
@@ -290,31 +303,43 @@ export default function JobCardList({
                   </div>
                 )}
 
-                {/* Score breakdown */}
+                {/* Score Breakdown */}
                 <ScoreBreakdownBar
                   score_breakdown={job.score_breakdown}
                   match_score={job.match_score}
                 />
 
-                {/* Bottom row: ID + Apply link */}
-                <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex items-center justify-between text-xs">
-                  <span className="font-mono text-[10px] text-slate-500 truncate max-w-[180px]">
+                {/* Footer */}
+                <div className="mt-2.5 pt-2.5 border-t border-zinc-100 dark:border-zinc-800/70 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 truncate max-w-[140px] sm:max-w-[190px]">
                     ID: {job.id}
                   </span>
-                  {job.apply_url && (
-                    <a
-                      href={job.apply_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => onFeedback(job.id, "apply_click")}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition-colors shadow-sm"
-                    >
-                      <span>Apply Now</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onTailorJob && (
+                      <button
+                        type="button"
+                        onClick={() => onTailorJob(job)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 dark:border-zinc-700/80 bg-zinc-50 dark:bg-zinc-800/80 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:border-violet-500/50 hover:text-violet-600 dark:hover:text-violet-300 transition-colors"
+                      >
+                        <FileCode2 className="h-3 w-3 text-violet-500 dark:text-violet-400" />
+                        <span>Tailor Resume</span>
+                      </button>
+                    )}
+                    {job.apply_url && (
+                      <a
+                        href={job.apply_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onFeedback(job.id, "apply_click")}
+                        className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-500 px-3 py-1.5 text-[11px] font-medium text-white transition-colors shadow-sm"
+                      >
+                        <span>Apply Now</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </article>
             );
           })
         )}

@@ -13,7 +13,7 @@
   "retrieval": {
     "pure_vector": {
       "recall_at_5": 0.65,
-      "mrr": 0.4911
+      "mrr": 0.4939
     },
     "hybrid_rrf": {
       "recall_at_5": 1.0,
@@ -24,7 +24,7 @@
   "tool_and_memory_accuracy_pct": 100.0,
   "faithfulness_score_pct": 100.0,
   "latency_ms": {
-    "p50_ms": 4.699,
-    "p95_ms": 5.362
+    "p50_ms": 4.466,
+    "p95_ms": 5.529
   }
 }

@@ -77,7 +77,8 @@ export default function MemoryDrawer({
   const handleSubmit = (e) => {
     e.preventDefault();
     const minSalNum =
-      formState.min_salary_inr !== "" && !Number.isNaN(Number(formState.min_salary_inr))
+      formState.min_salary_inr !== "" &&
+      !Number.isNaN(Number(formState.min_salary_inr))
         ? Math.max(0, parseInt(formState.min_salary_inr, 10))
         : null;
 
@@ -95,28 +96,32 @@ export default function MemoryDrawer({
     onSavePreferences(payload);
   };
 
+  const inputCls =
+    "w-full rounded-lg border border-zinc-300 dark:border-zinc-700/80 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500";
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/70 backdrop-blur-sm">
-      <div className="relative flex h-full w-full max-w-md flex-col border-l border-slate-800 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end bg-zinc-950/60 backdrop-blur-sm">
+      <div className="relative flex h-full w-full max-w-md flex-col border-l border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30">
-              <Brain className="h-4 w-4 text-emerald-400" />
+              <Brain className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">
+              <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                 User Memory Profile
               </h2>
-              <p className="text-[11px] text-slate-400">
-                Auto-extracted across turns &amp; editable any time
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Synced across turns, Resume Studio &amp; Auto-Hunter
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
+            aria-label="Close memory drawer"
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -125,11 +130,11 @@ export default function MemoryDrawer({
         {/* Form Body */}
         <form
           onSubmit={handleSubmit}
-          className="flex-1 overflow-y-auto p-5 space-y-4 text-xs"
+          className="flex-1 overflow-y-auto p-5 space-y-3.5 text-xs"
         >
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <Briefcase className="h-3.5 w-3.5 text-indigo-400" />
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <Briefcase className="h-3.5 w-3.5 text-violet-500 dark:text-violet-400" />
               <span>Target Roles (comma-separated)</span>
             </label>
             <input
@@ -138,15 +143,15 @@ export default function MemoryDrawer({
               onChange={(e) =>
                 setFormState({ ...formState, target_roles: e.target.value })
               }
-              placeholder="Backend Engineer, ML Engineer"
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              placeholder="Backend Intern, Python Developer"
+              className={inputCls}
             />
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <Code2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Skills (`skills`)</span>
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <Code2 className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
+              <span>Skills (skills)</span>
             </label>
             <input
               type="text"
@@ -155,14 +160,14 @@ export default function MemoryDrawer({
                 setFormState({ ...formState, skills: e.target.value })
               }
               placeholder="Python, FastAPI, PostgreSQL, Docker"
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <MapPin className="h-3.5 w-3.5 text-cyan-400" />
-              <span>Preferred Locations (`preferred_locations`)</span>
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <MapPin className="h-3.5 w-3.5 text-cyan-500 dark:text-cyan-400" />
+              <span>Preferred Locations (preferred_locations)</span>
             </label>
             <input
               type="text"
@@ -174,14 +179,14 @@ export default function MemoryDrawer({
                 })
               }
               placeholder="Bengaluru, Hyderabad, Remote"
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-slate-300 mb-1">
-                Remote Mode (`prefer_remote`)
+              <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                Remote Mode (prefer_remote)
               </label>
               <select
                 value={
@@ -199,7 +204,7 @@ export default function MemoryDrawer({
                       val === "true" ? true : val === "false" ? false : null,
                   });
                 }}
-                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className={inputCls}
               >
                 <option value="any">Any (Flexible)</option>
                 <option value="true">Remote Only</option>
@@ -208,7 +213,7 @@ export default function MemoryDrawer({
             </div>
 
             <div>
-              <label className="block font-medium text-slate-300 mb-1">
+              <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">
                 Experience Level
               </label>
               <select
@@ -219,7 +224,7 @@ export default function MemoryDrawer({
                     experience_level: e.target.value,
                   })
                 }
-                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className={inputCls}
               >
                 <option value="">Any Level</option>
                 <option value="intern">Intern</option>
@@ -231,9 +236,9 @@ export default function MemoryDrawer({
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <IndianRupee className="h-3.5 w-3.5 text-amber-400" />
-              <span>Minimum Salary INR (`min_salary_inr`)</span>
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <IndianRupee className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
+              <span>Minimum Salary INR (min_salary_inr)</span>
             </label>
             <input
               type="number"
@@ -244,14 +249,14 @@ export default function MemoryDrawer({
                 setFormState({ ...formState, min_salary_inr: e.target.value })
               }
               placeholder="e.g. 40000 or 1800000"
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <Ban className="h-3.5 w-3.5 text-rose-400" />
-              <span>Excluded Keywords (`excluded_keywords`)</span>
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <Ban className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
+              <span>Excluded Keywords (excluded_keywords)</span>
             </label>
             <input
               type="text"
@@ -263,14 +268,14 @@ export default function MemoryDrawer({
                 })
               }
               placeholder="Web3, Crypto, PHP"
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <Building className="h-3.5 w-3.5 text-rose-400" />
-              <span>Excluded Companies (`excluded_companies`)</span>
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <Building className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
+              <span>Excluded Companies (excluded_companies)</span>
             </label>
             <input
               type="text"
@@ -282,14 +287,14 @@ export default function MemoryDrawer({
                 })
               }
               placeholder="Comma-separated companies to hide"
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 font-medium text-slate-300 mb-1">
-              <FileText className="h-3.5 w-3.5 text-slate-400" />
-              <span>Additional Notes (`notes`)</span>
+            <label className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              <FileText className="h-3.5 w-3.5 text-zinc-400" />
+              <span>Additional Notes (notes)</span>
             </label>
             <textarea
               rows={2}
@@ -298,17 +303,17 @@ export default function MemoryDrawer({
                 setFormState({ ...formState, notes: e.target.value })
               }
               placeholder="Custom preferences or notes..."
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           {/* Actions footer */}
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-between gap-2">
+          <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
             <button
               type="button"
               disabled={isSaving}
               onClick={onResetPreferences}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition-colors"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Clear Memory</span>
@@ -317,7 +322,7 @@ export default function MemoryDrawer({
             <button
               type="submit"
               disabled={isSaving}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50 transition-colors shadow-sm"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50 transition-colors shadow-sm"
             >
               {isSaving ? (
                 <Check className="h-3.5 w-3.5 animate-pulse" />

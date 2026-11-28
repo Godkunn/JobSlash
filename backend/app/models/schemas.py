@@ -350,12 +350,258 @@ class RecordFeedbackArgs(BaseModel):
         return self
 
 
+# =============================================================================
+# Privacy-First LaTeX Resume Refiner & Safe Job Hunter / Tracker Schemas
+# =============================================================================
+
+ApplicationStatus = Literal["saved", "tailored", "applied", "interviewing", "offer"]
+
+
+class StripPiiRequest(BaseModel):
+    """Request payload for stripping personal header & PII from raw LaTeX resume."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    raw_latex: str = Field(..., min_length=1)
+
+
+class StripPiiResponse(BaseModel):
+    """Result of local-first LaTeX PII stripping before any LLM invocation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    sanitized_latex: str
+    preserved_header: str
+    stripped_items: dict[str, int] = Field(default_factory=dict)
+    extracted_skills: list[str] = Field(default_factory=list)
+    target_roles: list[str] = Field(default_factory=list)
+    experience_level: ExperienceLevel = "intern"
+
+
+class SampleResumeResponse(BaseModel):
+    """Clean sample Indian CS / Backend Intern LaTeX resume with synthetic PII header."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    sample_latex: str
+    note: str = ""
+
+
+class ResumeRefineRequest(BaseModel):
+    """Request payload for JD-tailored LaTeX resume upgrade with privacy shield."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    raw_latex: str = Field(..., min_length=1)
+    job_id: Optional[UUID] = None
+    job_title: Optional[str] = None
+    company: Optional[str] = None
+    job_description: Optional[str] = None
+    job_skills: list[str] = Field(default_factory=list)
+    user_id: Optional[UUID] = None
+    sync_skills_to_memory: bool = False
+
+
+class ScreeningQA(BaseModel):
+    """Tailored screening question & answer generated from sanitized resume + JD."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    question: str
+    answer: str
+
+
+class ResumeRefineResponse(BaseModel):
+    """Full ATS comparison, anonymized tailored LaTeX, restored LaTeX, and application kit."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    sanitized_latex: str
+    preserved_header: str
+    stripped_items: dict[str, int] = Field(default_factory=dict)
+    tailored_latex: str
+    restored_latex: str
+    match_score_before: float = Field(ge=0.0, le=100.0)
+    match_score_after: float = Field(ge=0.0, le=100.0)
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    added_keywords: list[str] = Field(default_factory=list)
+    extracted_skills: list[str] = Field(default_factory=list)
+    target_roles: list[str] = Field(default_factory=list)
+    experience_level: ExperienceLevel = "intern"
+    cover_note: str = ""
+    screening_answers: list[ScreeningQA] = Field(default_factory=list)
+    changes_summary: list[str] = Field(default_factory=list)
+    mode: EvalMode = "mock"
+
+
+class HuntPlatformLink(BaseModel):
+    """Safe browser deep-link URL for hunting jobs without credential risk."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    platform: str
+    url: str
+    description: str = ""
+    safety_note: str = ""
+
+
+class HunterScanRequest(BaseModel):
+    """Request payload for multi-source job hunt + safe platform deep-link generation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: Optional[UUID] = None
+    query: str = ""
+    role_type: Optional[RoleType] = "internship"
+    experience_level: Optional[ExperienceLevel] = None
+    is_remote: Optional[bool] = None
+    location: Optional[str] = None
+    skills: list[str] = Field(default_factory=list)
+    raw_latex: Optional[str] = None
+    fetch_live: bool = False
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class HunterScanResponse(BaseModel):
+    """Matched jobs, optional live feed telemetry, and safe browser deep-link URLs."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    jobs: list[JobCard] = Field(default_factory=list)
+    total: int = 0
+    live_jobs_fetched: int = 0
+    live_sources_used: list[str] = Field(default_factory=list)
+    live_fallback_reason: Optional[str] = None
+    platform_links: list[HuntPlatformLink] = Field(default_factory=list)
+    safety_notice: str = ""
+    effective_skills: list[str] = Field(default_factory=list)
+    latency_ms: float = 0.0
+
+
+class TrackerItem(BaseModel):
+    """Application Tracker entry storing status, apply link, tailored LaTeX, and cover note."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    job_id: Optional[UUID] = None
+    title: str
+    company: str
+    location: Optional[str] = None
+    is_remote: bool = False
+    role_type: Optional[RoleType] = None
+    source: str = "manual"
+    apply_url: Optional[str] = None
+    status: ApplicationStatus = "saved"
+    match_score_before: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    match_score_after: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    tailored_latex: str = ""
+    restored_latex: str = ""
+    cover_note: str = ""
+    screening_answers: list[ScreeningQA] = Field(default_factory=list)
+    notes: str = ""
+    created_at: datetime
+    updated_at: datetime
+
+
+class AutoPrepareRequest(BaseModel):
+    """Request payload for batch-tailoring LaTeX resumes & cover notes for top N matching jobs."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: UUID
+    raw_latex: str = Field(..., min_length=1)
+    job_ids: list[UUID] = Field(default_factory=list)
+    query: str = ""
+    role_type: Optional[RoleType] = "internship"
+    experience_level: Optional[ExperienceLevel] = None
+    is_remote: Optional[bool] = None
+    location: Optional[str] = None
+    skills: list[str] = Field(default_factory=list)
+    top_n: int = Field(default=5, ge=1, le=20)
+    fetch_live: bool = False
+
+
+class AutoPrepareResponse(BaseModel):
+    """Summary and created/updated tracker items from batch auto-prepare."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    prepared_count: int = 0
+    items: list[TrackerItem] = Field(default_factory=list)
+    stripped_items: dict[str, int] = Field(default_factory=dict)
+    safety_notice: str = ""
+
+
+class TrackerCreateRequest(BaseModel):
+    """Create or save an application item in the user's Application Tracker."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: UUID
+    job_id: Optional[UUID] = None
+    title: str = Field(..., min_length=1)
+    company: str = Field(..., min_length=1)
+    location: Optional[str] = None
+    is_remote: bool = False
+    role_type: Optional[RoleType] = None
+    source: str = "manual"
+    apply_url: Optional[str] = None
+    status: ApplicationStatus = "saved"
+    match_score_before: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    match_score_after: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    tailored_latex: str = ""
+    restored_latex: str = ""
+    cover_note: str = ""
+    screening_answers: list[ScreeningQA] = Field(default_factory=list)
+    notes: str = ""
+
+
+class TrackerUpdateRequest(BaseModel):
+    """Partial update payload for an Application Tracker item."""
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    user_id: Optional[UUID] = None
+    status: Optional[ApplicationStatus] = None
+    notes: Optional[str] = None
+    tailored_latex: Optional[str] = None
+    cover_note: Optional[str] = None
+
+
+class TrackerListResponse(BaseModel):
+    """All tracked applications for a user along with status breakdown counts."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: UUID
+    items: list[TrackerItem] = Field(default_factory=list)
+    total: int = 0
+    status_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class TrackerDeleteResponse(BaseModel):
+    """Confirmation payload after deleting a tracker item."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    status: str = "deleted"
+    id: UUID
+
+
 __all__ = [
     "RoleType",
     "ExperienceLevel",
     "FeedbackAction",
     "EvalMode",
     "SearchMode",
+    "ApplicationStatus",
     "ScoreBreakdown",
     "JobBase",
     "JobCard",
@@ -378,4 +624,20 @@ __all__ = [
     "UpdateUserPreferencesArgs",
     "CompareJobsArgs",
     "RecordFeedbackArgs",
+    "StripPiiRequest",
+    "StripPiiResponse",
+    "SampleResumeResponse",
+    "ResumeRefineRequest",
+    "ScreeningQA",
+    "ResumeRefineResponse",
+    "HuntPlatformLink",
+    "HunterScanRequest",
+    "HunterScanResponse",
+    "TrackerItem",
+    "AutoPrepareRequest",
+    "AutoPrepareResponse",
+    "TrackerCreateRequest",
+    "TrackerUpdateRequest",
+    "TrackerListResponse",
+    "TrackerDeleteResponse",
 ]

@@ -9,21 +9,41 @@ jobs:
   sync-job-feeds:
     name: Sync Remotive, Arbeitnow & Greenhouse Jobs
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
-      LLM_CHAT_MODEL: ${{ secrets.LLM_CHAT_MODEL }}
-      LLM_EMBEDDING_MODEL: ${{ secrets.LLM_EMBEDDING_MODEL }}
+      LLM_MODEL: ${{ secrets.LLM_MODEL }}
+      EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}
       MOCK_MODE: ${{ secrets.MOCK_MODE || 'false' }}
     steps:
+      - name: Check required secrets configuration
+        id: check
+        shell: bash
+        run: |
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "DATABASE_URL secret is not configured; skipping scheduled job feed sync cleanly."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "mock_mode=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          mock_lower=$(printf '%s' "${MOCK_MODE:-false}" | tr '[:upper:]' '[:lower:]')
+          if [ "$mock_lower" != "true" ] && [ -z "${LLM_API_KEY:-}" ]; then
+            echo "LLM_API_KEY secret is not configured and MOCK_MODE is not true; enabling MOCK_MODE=true for safe sync."
+            echo "mock_mode=true" >> "$GITHUB_OUTPUT"
+            echo "MOCK_MODE=true" >> "$GITHUB_ENV"
+          else
+            echo "mock_mode=${MOCK_MODE:-false}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
+        if: steps.check.outputs.configured == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python 3.11
+        if: steps.check.outputs.configured == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -31,9 +51,15 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install backend dependencies
+        if: steps.check.outputs.configured == 'true'
+        working-directory: backend
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Execute multi-source job ingestion sync
+        if: steps.check.outputs.configured == 'true'
+        working-directory: backend
+        env:
+          MOCK_MODE: ${{ steps.check.outputs.mock_mode }}
         run: python -m scripts.sync_now --limit 40

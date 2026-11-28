@@ -130,3 +130,72 @@ export async function fetchSystemStats() {
     method: "GET",
   });
 }
+
+export async function fetchSampleResume() {
+  return requestJson("/api/resume/sample", {
+    method: "GET",
+  });
+}
+
+export async function stripResumePii(rawLatex) {
+  return requestJson("/api/resume/strip-pii", {
+    method: "POST",
+    body: JSON.stringify({ raw_latex: rawLatex }),
+  });
+}
+
+export async function refineResumeForJob(payload) {
+  return requestJson("/api/resume/refine", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function scanHunterJobs(payload) {
+  return requestJson("/api/hunter/scan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function autoPrepareTopJobs(payload) {
+  return requestJson("/api/hunter/auto-prepare", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchTrackerItems(userId = null) {
+  const uid = userId || getOrCreateUserId();
+  return requestJson(`/api/hunter/tracker?user_id=${encodeURIComponent(uid)}`, {
+    method: "GET",
+  });
+}
+
+export async function createTrackerItem(payload) {
+  return requestJson("/api/hunter/tracker", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateTrackerItem(itemId, payload, userId = null) {
+  const uid = userId || getOrCreateUserId();
+  return requestJson(`/api/hunter/tracker/${itemId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      user_id: uid,
+      ...payload,
+    }),
+  });
+}
+
+export async function deleteTrackerItem(itemId, userId = null) {
+  const uid = userId || getOrCreateUserId();
+  return requestJson(
+    `/api/hunter/tracker/${itemId}?user_id=${encodeURIComponent(uid)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}

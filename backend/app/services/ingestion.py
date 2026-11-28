@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import re
 import uuid
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,8 +35,15 @@ from scripts.seed_benchmark import (
 )
 
 REMOTIVE_API_URL = "https://remotive.com/api/remote-jobs?category=software-dev&limit=100"
+REMOTIVE_EXTENDED_API_URL = "https://remotive.com/api/remote-jobs?limit=100"
 ARBEITNOW_API_URL = "https://www.arbeitnow.com/api/job-board-api"
 GREENHOUSE_API_URL_TEMPLATE = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
+LEVER_API_URL_TEMPLATE = "https://api.lever.co/v0/postings/{slug}?mode=json"
+ASHBY_API_URL_TEMPLATE = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
+
+EXTENDED_GREENHOUSE_SLUGS: tuple[str, ...] = ("datadog", "cloudflare", "coinbase", "gitlab")
+DEFAULT_LEVER_SLUGS: tuple[str, ...] = ("netflix", "palantir", "plaid")
+DEFAULT_ASHBY_SLUGS: tuple[str, ...] = ("linear", "notion", "ramp")
 
 USD_TO_INR_RATE = 84
 EUR_TO_INR_RATE = 90
@@ -224,18 +233,55 @@ def extract_skills(text_input: str | None, raw_tags: list[str] | None = None) ->
     return found
 
 
+_INTERN_TITLE_OR_TYPE_RE = re.compile(
+    r"\b(?:intern|interns|internship|internships|summer\s+intern|sde\s+intern|"
+    r"swe\s+intern|202[4-9]\s+intern|co[- ]?op|trainee|apprenticeship|apprentice|stipend)\b",
+    re.IGNORECASE,
+)
+_SENIOR_TITLE_SIGNAL_RE = re.compile(
+    r"\b(?:senior|sr\.?|staff|principal|lead|architect|head|director|vp|distinguished|founding)\b",
+    re.IGNORECASE,
+)
+_INTERN_DESC_PHRASE_RE = re.compile(
+    r"\b(?:summer\s+intern(?:ship)?|sde\s+intern|swe\s+intern|202[4-9]\s+intern(?:ship)?|"
+    r"co[- ]?op\s+(?:program|student|position|role|intern)|"
+    r"(?:internship|monthly|weekly)\s+stipend)\b",
+    re.IGNORECASE,
+)
+_PERK_STIPEND_CONTEXT_RE = re.compile(
+    r"\b(?:home\s+office|wellness|learning|education|equipment|wfh|internet|relocation|"
+    r"commuter|travel|phone|remote\s+work)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_intern_description_signal(title: str | None, description: str | None) -> bool:
+    if not description or _SENIOR_TITLE_SIGNAL_RE.search(title or ""):
+        return False
+    if _INTERN_DESC_PHRASE_RE.search(description):
+        return True
+    for match in re.finditer(r"\bstipend\b", description, flags=re.IGNORECASE):
+        start = max(0, match.start() - 40)
+        end = min(len(description), match.end() + 40)
+        if not _PERK_STIPEND_CONTEXT_RE.search(description[start:end]):
+            if re.search(r"\bstipend\s+(?:of|per|:|\d|₹|\$)", description[start:end], re.IGNORECASE):
+                return True
+    return False
+
+
 def infer_role_type(
     title: str | None,
     raw_job_type: str | list[str] | None = None,
+    description: str | None = None,
 ) -> RoleType:
-    """Infer canonical role_type ('internship', 'full_time', 'contract') from title and raw job_type."""
+    """Infer canonical role_type ('internship', 'full_time', 'contract') from title, job_type, and description."""
     if isinstance(raw_job_type, list):
         jt_str = " ".join(str(x) for x in raw_job_type if x)
     else:
         jt_str = str(raw_job_type or "")
 
     haystack = f"{title or ''} {jt_str}".lower()
-    if re.search(r"\b(?:intern|internship|trainee|apprenticeship|apprentice)\b", haystack):
+    if _INTERN_TITLE_OR_TYPE_RE.search(haystack) or _has_intern_description_signal(title, description):
         return "internship"
     if re.search(r"\b(?:contract|contractor|freelance|temporary|temp)\b", haystack):
         return "contract"
@@ -247,17 +293,15 @@ def infer_experience_level(
     role_type: RoleType | None = None,
     description: str | None = None,
 ) -> ExperienceLevel:
-    """Infer canonical experience_level ('intern', 'junior', 'mid', 'senior') from title and role_type."""
-    del description
+    """Infer canonical experience_level ('intern', 'junior', 'mid', 'senior') from title, role_type, and description."""
     t_low = (title or "").lower()
-    if role_type == "internship" or re.search(r"\b(?:intern|internship|trainee)\b", t_low):
+    if role_type == "internship" or _INTERN_TITLE_OR_TYPE_RE.search(t_low):
+        return "intern"
+    if _has_intern_description_signal(title, description):
         return "intern"
     if re.search(r"\b(?:junior|jr\.?|entry[- ]level|associate|graduate|grad|fresher)\b", t_low):
         return "junior"
-    if re.search(
-        r"\b(?:senior|sr\.?|staff|principal|lead|architect|head|director|vp|distinguished|founding)\b",
-        t_low,
-    ):
+    if _SENIOR_TITLE_SIGNAL_RE.search(t_low):
         return "senior"
     return "mid"
 
@@ -362,7 +406,7 @@ def is_tech_role(
 
 
 def _parse_datetime(raw_val: Any) -> datetime:
-    """Parse Unix epoch timestamps or ISO-8601 strings into timezone-aware UTC datetimes."""
+    """Parse Unix epoch timestamps (seconds or ms), ISO-8601, or RFC-2822 strings into UTC datetimes."""
     now = datetime.now(timezone.utc)
     if raw_val is None:
         return now
@@ -372,7 +416,10 @@ def _parse_datetime(raw_val: Any) -> datetime:
         return raw_val.astimezone(timezone.utc)
     if isinstance(raw_val, (int, float)):
         try:
-            return datetime.fromtimestamp(float(raw_val), tz=timezone.utc)
+            ts = float(raw_val)
+            if ts > 1e11:
+                ts /= 1000.0
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
         except (ValueError, OSError, OverflowError):
             return now
     if isinstance(raw_val, str):
@@ -381,7 +428,10 @@ def _parse_datetime(raw_val: Any) -> datetime:
             return now
         if cleaned.isdigit():
             try:
-                return datetime.fromtimestamp(float(cleaned), tz=timezone.utc)
+                ts = float(cleaned)
+                if ts > 1e11:
+                    ts /= 1000.0
+                return datetime.fromtimestamp(ts, tz=timezone.utc)
             except (ValueError, OSError, OverflowError):
                 return now
         try:
@@ -391,8 +441,134 @@ def _parse_datetime(raw_val: Any) -> datetime:
                 return dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(timezone.utc)
         except ValueError:
-            return now
+            try:
+                dt_rfc = parsedate_to_datetime(cleaned)
+                if dt_rfc.tzinfo is None:
+                    return dt_rfc.replace(tzinfo=timezone.utc)
+                return dt_rfc.astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                return now
     return now
+
+
+def _is_intern_job(job: dict[str, Any]) -> bool:
+    return job.get("role_type") == "internship" or job.get("experience_level") == "intern"
+
+
+_EXTENDED_NON_TECH_RE = re.compile(
+    r"\b(?:marketing|social\s+media|seo|copywriter|content\s+writer|sales|"
+    r"business\s+development|customer\s+success|customer\s+support|recruiter|"
+    r"talent\s+acquisition|human\s+resources|accountant|bookkeeper|legal)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_extended_tech_role(
+    title: str | None,
+    tags: list[str] | None = None,
+    description: str | None = None,
+) -> bool:
+    """Require an explicit tech signal and reject non-tech titles on broad ATS feeds."""
+    t_str = (title or "").strip()
+    tag_str = " ".join(str(t) for t in (tags or []) if t)
+    desc_str = (description or "").strip()
+    if not is_tech_role(t_str, tags=tags, description=desc_str):
+        return False
+    if _EXTENDED_NON_TECH_RE.search(t_str) and not _TECH_SIGNAL_RE.search(t_str):
+        return False
+    return bool(_TECH_SIGNAL_RE.search(f"{t_str} {tag_str} {desc_str}"))
+
+
+def _prioritize_for_extended_limit(
+    jobs: list[dict[str, Any]],
+    limit: int,
+    include_internships: bool,
+) -> list[dict[str, Any]]:
+    """Filter or prioritize internships and junior roles before slicing to per-source limit."""
+    if not include_internships:
+        filtered = [j for j in jobs if not _is_intern_job(j)]
+        return filtered[:limit]
+    ordered = sorted(
+        jobs,
+        key=lambda j: 0 if _is_intern_job(j) else (1 if j.get("experience_level") == "junior" else 2),
+    )
+    return ordered[:limit]
+
+
+def _format_lever_salary(item: dict[str, Any]) -> str | None:
+    raw_desc = str(
+        item.get("salaryDescriptionPlain") or item.get("salaryDescription") or item.get("salary") or ""
+    ).strip()
+    if raw_desc:
+        return raw_desc
+    salary_range = item.get("salaryRange")
+    if not isinstance(salary_range, dict):
+        return None
+    s_min = salary_range.get("min")
+    s_max = salary_range.get("max")
+    if s_min is None and s_max is None:
+        return None
+    currency = str(salary_range.get("currency") or "USD").strip().upper()
+    interval = str(salary_range.get("interval") or "per-year-salary").strip().lower()
+    symbol = {"$": "$", "USD": "$", "EUR": "€", "GBP": "£", "INR": "₹"}.get(currency, f"{currency} ")
+
+    def _to_annual_or_period(val: Any) -> float | None:
+        if val is None:
+            return None
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return None
+        if "hour" in interval:
+            return num * 2080.0
+        return num
+
+    low = _to_annual_or_period(s_min)
+    high = _to_annual_or_period(s_max)
+    suffix = "/month" if "month" in interval else ""
+    if low is not None and high is not None:
+        return f"{symbol}{int(round(low))} - {symbol}{int(round(high))}{suffix}"
+    single = low if low is not None else high
+    return f"{symbol}{int(round(single))}{suffix}" if single is not None else None
+
+
+def _build_normalized_job(
+    *,
+    source: str,
+    external_id: str,
+    title: str,
+    company: str,
+    location: str,
+    is_remote: bool,
+    role_type: RoleType,
+    experience_level: ExperienceLevel,
+    salary_raw: str | None,
+    skills: list[str],
+    description: str,
+    apply_url: str,
+    posted_at: datetime,
+) -> dict[str, Any]:
+    salary_min_inr, salary_max_inr = parse_salary_to_inr(salary_raw)
+    job: dict[str, Any] = {
+        "source": source,
+        "external_id": external_id,
+        "title": title,
+        "company": company,
+        "location": location,
+        "is_remote": is_remote,
+        "role_type": role_type,
+        "experience_level": experience_level,
+        "salary_min_inr": salary_min_inr,
+        "salary_max_inr": salary_max_inr,
+        "salary_raw": salary_raw,
+        "skills": skills,
+        "description": description,
+        "apply_url": apply_url,
+        "posted_at": posted_at,
+        "is_active": True,
+    }
+    job["content_hash"] = compute_job_content_hash(job)
+    return job
 
 
 _SELECT_SOURCE_JOBS_SQL = text(
@@ -541,10 +717,13 @@ class IngestionService:
         stop=stop_after_attempt(2),
         reraise=True,
     )
-    async def _get_json(self, client: httpx.AsyncClient, url: str) -> dict[str, Any]:
+    async def _get_json_any(self, client: httpx.AsyncClient, url: str) -> Any:
         resp = await client.get(url)
         resp.raise_for_status()
-        data = resp.json()
+        return resp.json()
+
+    async def _get_json(self, client: httpx.AsyncClient, url: str) -> dict[str, Any]:
+        data = await self._get_json_any(client, url)
         return data if isinstance(data, dict) else {}
 
     def normalize_remotive_item(self, item: dict[str, Any]) -> dict[str, Any] | None:
@@ -560,33 +739,29 @@ class IngestionService:
         description = clean_html(str(item.get("description") or ""))
         raw_tags = [str(t) for t in (item.get("tags") or []) if t]
         skills = extract_skills(f"{title} {description}", raw_tags=raw_tags)
-        role_type = infer_role_type(title, item.get("job_type"))
-        experience_level = infer_experience_level(title, role_type=role_type)
+        role_type = infer_role_type(title, item.get("job_type"), description=description)
+        experience_level = infer_experience_level(
+            title, role_type=role_type, description=description
+        )
         salary_raw = str(item.get("salary") or "").strip() or None
-        salary_min_inr, salary_max_inr = parse_salary_to_inr(salary_raw)
         apply_url = str(item.get("url") or "").strip()
         posted_at = _parse_datetime(item.get("publication_date"))
 
-        job: dict[str, Any] = {
-            "source": "remotive",
-            "external_id": external_id,
-            "title": title,
-            "company": company,
-            "location": location,
-            "is_remote": True,
-            "role_type": role_type,
-            "experience_level": experience_level,
-            "salary_min_inr": salary_min_inr,
-            "salary_max_inr": salary_max_inr,
-            "salary_raw": salary_raw,
-            "skills": skills,
-            "description": description,
-            "apply_url": apply_url,
-            "posted_at": posted_at,
-            "is_active": True,
-        }
-        job["content_hash"] = compute_job_content_hash(job)
-        return job
+        return _build_normalized_job(
+            source="remotive",
+            external_id=external_id,
+            title=title,
+            company=company,
+            location=location,
+            is_remote=True,
+            role_type=role_type,
+            experience_level=experience_level,
+            salary_raw=salary_raw,
+            skills=skills,
+            description=description,
+            apply_url=apply_url,
+            posted_at=posted_at,
+        )
 
     def normalize_arbeitnow_item(self, item: dict[str, Any]) -> dict[str, Any] | None:
         raw_slug = item.get("slug") or item.get("id")
@@ -608,33 +783,29 @@ class IngestionService:
         )
         skills = extract_skills(f"{title} {description}", raw_tags=raw_tags)
         job_types = item.get("job_types") or item.get("job_type")
-        role_type = infer_role_type(title, job_types)
-        experience_level = infer_experience_level(title, role_type=role_type)
+        role_type = infer_role_type(title, job_types, description=description)
+        experience_level = infer_experience_level(
+            title, role_type=role_type, description=description
+        )
         salary_raw = str(item.get("salary") or "").strip() or None
-        salary_min_inr, salary_max_inr = parse_salary_to_inr(salary_raw)
         apply_url = str(item.get("url") or "").strip()
         posted_at = _parse_datetime(item.get("created_at"))
 
-        job: dict[str, Any] = {
-            "source": "arbeitnow",
-            "external_id": external_id,
-            "title": title,
-            "company": company,
-            "location": location,
-            "is_remote": is_remote,
-            "role_type": role_type,
-            "experience_level": experience_level,
-            "salary_min_inr": salary_min_inr,
-            "salary_max_inr": salary_max_inr,
-            "salary_raw": salary_raw,
-            "skills": skills,
-            "description": description,
-            "apply_url": apply_url,
-            "posted_at": posted_at,
-            "is_active": True,
-        }
-        job["content_hash"] = compute_job_content_hash(job)
-        return job
+        return _build_normalized_job(
+            source="arbeitnow",
+            external_id=external_id,
+            title=title,
+            company=company,
+            location=location,
+            is_remote=is_remote,
+            role_type=role_type,
+            experience_level=experience_level,
+            salary_raw=salary_raw,
+            skills=skills,
+            description=description,
+            apply_url=apply_url,
+            posted_at=posted_at,
+        )
 
     def normalize_greenhouse_item(self, item: dict[str, Any], slug: str) -> dict[str, Any] | None:
         raw_id = item.get("id")
@@ -667,33 +838,176 @@ class IngestionService:
             if isinstance(d, dict) and d.get("name")
         ]
         skills = extract_skills(f"{title} {description}", raw_tags=depts)
-        role_type = infer_role_type(title, item.get("job_type"))
-        experience_level = infer_experience_level(title, role_type=role_type)
+        role_type = infer_role_type(title, item.get("job_type"), description=description)
+        experience_level = infer_experience_level(
+            title, role_type=role_type, description=description
+        )
         salary_raw = str(item.get("salary") or "").strip() or None
-        salary_min_inr, salary_max_inr = parse_salary_to_inr(salary_raw)
         apply_url = str(item.get("absolute_url") or item.get("url") or "").strip()
         posted_at = _parse_datetime(item.get("updated_at") or item.get("first_published"))
 
-        job: dict[str, Any] = {
-            "source": source,
-            "external_id": external_id,
-            "title": title,
-            "company": company,
-            "location": location,
-            "is_remote": is_remote,
-            "role_type": role_type,
-            "experience_level": experience_level,
-            "salary_min_inr": salary_min_inr,
-            "salary_max_inr": salary_max_inr,
-            "salary_raw": salary_raw,
-            "skills": skills,
-            "description": description,
-            "apply_url": apply_url,
-            "posted_at": posted_at,
-            "is_active": True,
-        }
-        job["content_hash"] = compute_job_content_hash(job)
-        return job
+        return _build_normalized_job(
+            source=source,
+            external_id=external_id,
+            title=title,
+            company=company,
+            location=location,
+            is_remote=is_remote,
+            role_type=role_type,
+            experience_level=experience_level,
+            salary_raw=salary_raw,
+            skills=skills,
+            description=description,
+            apply_url=apply_url,
+            posted_at=posted_at,
+        )
+
+    def normalize_lever_item(self, item: dict[str, Any], slug: str) -> dict[str, Any] | None:
+        """Normalize a Lever Public Postings API JSON object into canonical job dict."""
+        raw_id = item.get("id") or item.get("postingId")
+        if raw_id is None or str(raw_id).strip() == "":
+            return None
+        clean_slug = slug.strip().lower()
+        source = f"lever:{clean_slug}"
+        external_id = str(raw_id).strip()
+        title = clean_html(str(item.get("text") or item.get("title") or "Software Engineer"))
+        company = (
+            clean_html(str(item.get("company") or item.get("company_name") or clean_slug.capitalize()))
+            or clean_slug.capitalize()
+        )
+        categories = item.get("categories") if isinstance(item.get("categories"), dict) else {}
+        all_locs = categories.get("allLocations")
+        loc_fallback = ", ".join(str(x) for x in all_locs if x) if isinstance(all_locs, list) else ""
+        location = (
+            clean_html(str(categories.get("location") or loc_fallback or item.get("location") or "Remote"))
+            or "Remote"
+        )
+        workplace = str(item.get("workplaceType") or "").strip().lower()
+        is_remote = workplace == "remote" or any(
+            kw in location.lower() or kw in title.lower()
+            for kw in ("remote", "anywhere", "distributed", "work from home", "wfh")
+        )
+
+        desc_parts: list[str] = []
+        primary_desc = str(item.get("descriptionPlain") or item.get("description") or "").strip()
+        if primary_desc:
+            desc_parts.append(primary_desc)
+        for lst in item.get("lists") or []:
+            if isinstance(lst, dict):
+                hdr = str(lst.get("text") or "").strip()
+                body = str(lst.get("content") or "").strip()
+                if hdr or body:
+                    desc_parts.append(f"{hdr} {body}".strip())
+        extra_desc = str(item.get("additionalPlain") or item.get("additional") or "").strip()
+        if extra_desc:
+            desc_parts.append(extra_desc)
+        description = clean_html(" ".join(desc_parts))
+
+        raw_tags = [
+            str(x)
+            for x in (
+                categories.get("department"),
+                categories.get("team"),
+                *(item.get("tags") or []),
+            )
+            if x
+        ]
+        skills = extract_skills(f"{title} {description}", raw_tags=raw_tags)
+        commitment = categories.get("commitment") or item.get("commitment") or item.get("job_type")
+        role_type = infer_role_type(title, commitment, description=description)
+        experience_level = infer_experience_level(
+            title, role_type=role_type, description=description
+        )
+        salary_raw = _format_lever_salary(item)
+        apply_url = str(item.get("hostedUrl") or item.get("applyUrl") or item.get("url") or "").strip()
+        posted_at = _parse_datetime(item.get("createdAt") or item.get("updatedAt"))
+
+        return _build_normalized_job(
+            source=source,
+            external_id=external_id,
+            title=title,
+            company=company,
+            location=location,
+            is_remote=is_remote,
+            role_type=role_type,
+            experience_level=experience_level,
+            salary_raw=salary_raw,
+            skills=skills,
+            description=description,
+            apply_url=apply_url,
+            posted_at=posted_at,
+        )
+
+    def normalize_ashby_item(self, item: dict[str, Any], slug: str) -> dict[str, Any] | None:
+        """Normalize an Ashby Public Job Board API JSON object into canonical job dict."""
+        if item.get("isListed") is False:
+            return None
+        raw_id = item.get("id") or item.get("jobId")
+        if raw_id is None or str(raw_id).strip() == "":
+            return None
+        clean_slug = slug.strip().lower()
+        source = f"ashby:{clean_slug}"
+        external_id = str(raw_id).strip()
+        title = clean_html(str(item.get("title") or "Software Engineer"))
+        company = (
+            clean_html(str(item.get("company") or item.get("company_name") or clean_slug.capitalize()))
+            or clean_slug.capitalize()
+        )
+        loc_obj = item.get("location") or item.get("locationName")
+        if isinstance(loc_obj, dict):
+            loc_raw = str(loc_obj.get("name") or loc_obj.get("location") or "Remote")
+        else:
+            loc_raw = str(loc_obj or "Remote")
+        location = clean_html(loc_raw) or "Remote"
+
+        workplace = str(item.get("workplaceType") or "").strip().lower()
+        is_remote = bool(item.get("isRemote", False)) or workplace == "remote" or any(
+            kw in location.lower() or kw in title.lower()
+            for kw in ("remote", "anywhere", "distributed", "work from home", "wfh")
+        )
+        description = clean_html(
+            str(item.get("descriptionPlain") or item.get("descriptionHtml") or item.get("description") or "")
+        )
+        raw_tags = [
+            str(x)
+            for x in (
+                item.get("department"),
+                item.get("departmentName"),
+                item.get("team"),
+                item.get("teamName"),
+                *(item.get("tags") or []),
+            )
+            if x
+        ]
+        skills = extract_skills(f"{title} {description}", raw_tags=raw_tags)
+        employment_type = item.get("employmentType") or item.get("job_type")
+        role_type = infer_role_type(title, employment_type, description=description)
+        experience_level = infer_experience_level(
+            title, role_type=role_type, description=description
+        )
+        comp = item.get("compensation")
+        comp_summary = comp.get("compensationTierSummary") if isinstance(comp, dict) else None
+        salary_raw = str(item.get("salary") or comp_summary or "").strip() or None
+        apply_url = str(item.get("applyUrl") or item.get("jobUrl") or item.get("url") or "").strip()
+        posted_at = _parse_datetime(
+            item.get("publishedAt") or item.get("updatedAt") or item.get("createdAt")
+        )
+
+        return _build_normalized_job(
+            source=source,
+            external_id=external_id,
+            title=title,
+            company=company,
+            location=location,
+            is_remote=is_remote,
+            role_type=role_type,
+            experience_level=experience_level,
+            salary_raw=salary_raw,
+            skills=skills,
+            description=description,
+            apply_url=apply_url,
+            posted_at=posted_at,
+        )
 
     async def fetch_remotive(
         self,
@@ -712,6 +1026,37 @@ class IngestionService:
                 all_seen_ids.add(norm["external_id"])
                 all_normalized.append(norm)
         return all_normalized[:limit], all_seen_ids
+
+    async def fetch_remotive_extended(
+        self,
+        client: httpx.AsyncClient,
+        limit: int,
+        include_internships: bool = True,
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """Fetch broad Remotive feed filtering tech & intern/junior roles."""
+        payload = await self._get_json(client, REMOTIVE_EXTENDED_API_URL)
+        raw_items = payload.get("jobs") or []
+        all_normalized: list[dict[str, Any]] = []
+        all_seen_ids: set[str] = set()
+        for raw_item in raw_items:
+            if not isinstance(raw_item, dict):
+                continue
+            norm = self.normalize_remotive_item(raw_item)
+            if norm is None:
+                continue
+            raw_tags = [str(t) for t in (raw_item.get("tags") or []) if t]
+            category = str(raw_item.get("category") or "").strip()
+            if category:
+                raw_tags.append(category)
+            if not _is_extended_tech_role(
+                norm["title"], tags=raw_tags, description=norm["description"]
+            ):
+                continue
+            if not include_internships and _is_intern_job(norm):
+                continue
+            all_seen_ids.add(norm["external_id"])
+            all_normalized.append(norm)
+        return _prioritize_for_extended_limit(all_normalized, limit, include_internships), all_seen_ids
 
     async def fetch_arbeitnow(
         self,
@@ -736,6 +1081,9 @@ class IngestionService:
         client: httpx.AsyncClient,
         slug: str,
         limit: int,
+        *,
+        tech_only: bool = False,
+        include_internships: bool = True,
     ) -> tuple[list[dict[str, Any]], set[str]]:
         clean_slug = slug.strip().lower()
         url = GREENHOUSE_API_URL_TEMPLATE.format(slug=clean_slug)
@@ -747,10 +1095,242 @@ class IngestionService:
             if not isinstance(raw_item, dict):
                 continue
             norm = self.normalize_greenhouse_item(raw_item, clean_slug)
-            if norm is not None:
-                all_seen_ids.add(norm["external_id"])
-                all_normalized.append(norm)
+            if norm is None:
+                continue
+            if tech_only:
+                depts = [
+                    str(d.get("name", ""))
+                    for d in (raw_item.get("departments") or [])
+                    if isinstance(d, dict) and d.get("name")
+                ]
+                if not _is_extended_tech_role(
+                    norm["title"], tags=depts, description=norm["description"]
+                ):
+                    continue
+                if not include_internships and _is_intern_job(norm):
+                    continue
+            all_seen_ids.add(norm["external_id"])
+            all_normalized.append(norm)
+        if tech_only:
+            return _prioritize_for_extended_limit(all_normalized, limit, include_internships), all_seen_ids
         return all_normalized[:limit], all_seen_ids
+
+    async def fetch_lever_board(
+        self,
+        client: httpx.AsyncClient,
+        slug: str,
+        limit: int,
+        *,
+        tech_only: bool = True,
+        include_internships: bool = True,
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """Fetch and normalize jobs from a Lever Public Postings JSON board."""
+        clean_slug = slug.strip().lower()
+        url = LEVER_API_URL_TEMPLATE.format(slug=clean_slug)
+        payload = await self._get_json_any(client, url)
+        if isinstance(payload, list):
+            raw_items = payload
+        elif isinstance(payload, dict):
+            raw_items = payload.get("data") or payload.get("postings") or []
+        else:
+            raw_items = []
+
+        all_normalized: list[dict[str, Any]] = []
+        all_seen_ids: set[str] = set()
+        for raw_item in raw_items:
+            if not isinstance(raw_item, dict):
+                continue
+            norm = self.normalize_lever_item(raw_item, clean_slug)
+            if norm is None:
+                continue
+            if tech_only:
+                cats = raw_item.get("categories") if isinstance(raw_item.get("categories"), dict) else {}
+                raw_tags = [str(x) for x in (cats.get("department"), cats.get("team")) if x]
+                if not _is_extended_tech_role(
+                    norm["title"], tags=raw_tags, description=norm["description"]
+                ):
+                    continue
+            if not include_internships and _is_intern_job(norm):
+                continue
+            all_seen_ids.add(norm["external_id"])
+            all_normalized.append(norm)
+        return _prioritize_for_extended_limit(all_normalized, limit, include_internships), all_seen_ids
+
+    async def fetch_ashby_board(
+        self,
+        client: httpx.AsyncClient,
+        slug: str,
+        limit: int,
+        *,
+        tech_only: bool = True,
+        include_internships: bool = True,
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """Fetch and normalize jobs from an Ashby Public Job Board API."""
+        clean_slug = slug.strip().lower()
+        url = ASHBY_API_URL_TEMPLATE.format(slug=clean_slug)
+        payload = await self._get_json(client, url)
+        raw_items = payload.get("jobs") or []
+        all_normalized: list[dict[str, Any]] = []
+        all_seen_ids: set[str] = set()
+        for raw_item in raw_items:
+            if not isinstance(raw_item, dict):
+                continue
+            norm = self.normalize_ashby_item(raw_item, clean_slug)
+            if norm is None:
+                continue
+            if tech_only:
+                raw_tags = [
+                    str(x)
+                    for x in (
+                        raw_item.get("department"),
+                        raw_item.get("departmentName"),
+                        raw_item.get("team"),
+                        raw_item.get("teamName"),
+                    )
+                    if x
+                ]
+                if not _is_extended_tech_role(
+                    norm["title"], tags=raw_tags, description=norm["description"]
+                ):
+                    continue
+            if not include_internships and _is_intern_job(norm):
+                continue
+            all_seen_ids.add(norm["external_id"])
+            all_normalized.append(norm)
+        return _prioritize_for_extended_limit(all_normalized, limit, include_internships), all_seen_ids
+
+    def _build_extended_fetchers(
+        self,
+        client: httpx.AsyncClient,
+        limit: int,
+        include_internships: bool = True,
+        lever_slugs: list[str] | tuple[str, ...] | None = None,
+        ashby_slugs: list[str] | tuple[str, ...] | None = None,
+        extra_greenhouse_slugs: list[str] | tuple[str, ...] | None = None,
+    ) -> list[tuple[str, Any]]:
+        gh_slugs = list(
+            dict.fromkeys(
+                s.strip().lower()
+                for s in [
+                    *self.settings.greenhouse_slug_list,
+                    *(extra_greenhouse_slugs if extra_greenhouse_slugs is not None else EXTENDED_GREENHOUSE_SLUGS),
+                ]
+                if s and s.strip()
+            )
+        )
+        lv_slugs = list(
+            dict.fromkeys(
+                s.strip().lower()
+                for s in (lever_slugs if lever_slugs is not None else DEFAULT_LEVER_SLUGS)
+                if s and s.strip()
+            )
+        )
+        ab_slugs = list(
+            dict.fromkeys(
+                s.strip().lower()
+                for s in (ashby_slugs if ashby_slugs is not None else DEFAULT_ASHBY_SLUGS)
+                if s and s.strip()
+            )
+        )
+
+        async def _fetch_arbeitnow_filtered() -> tuple[list[dict[str, Any]], set[str]]:
+            jobs, seen_ids = await self.fetch_arbeitnow(client, limit)
+            if not include_internships:
+                jobs = [j for j in jobs if not _is_intern_job(j)]
+            else:
+                jobs = _prioritize_for_extended_limit(jobs, limit, include_internships=True)
+            return jobs, seen_ids
+
+        fetchers: list[tuple[str, Any]] = [
+            ("remotive", lambda: self.fetch_remotive_extended(client, limit, include_internships=include_internships)),
+            ("arbeitnow", _fetch_arbeitnow_filtered),
+        ]
+        for slug in gh_slugs:
+            fetchers.append(
+                (
+                    f"greenhouse:{slug}",
+                    lambda s=slug: self.fetch_greenhouse_board(
+                        client,
+                        s,
+                        limit,
+                        tech_only=True,
+                        include_internships=include_internships,
+                    ),
+                )
+            )
+        for slug in lv_slugs:
+            fetchers.append(
+                (
+                    f"lever:{slug}",
+                    lambda s=slug: self.fetch_lever_board(
+                        client,
+                        s,
+                        limit,
+                        tech_only=True,
+                        include_internships=include_internships,
+                    ),
+                )
+            )
+        for slug in ab_slugs:
+            fetchers.append(
+                (
+                    f"ashby:{slug}",
+                    lambda s=slug: self.fetch_ashby_board(
+                        client,
+                        s,
+                        limit,
+                        tech_only=True,
+                        include_internships=include_internships,
+                    ),
+                )
+            )
+        return fetchers
+
+    async def fetch_extended_live_feeds(
+        self,
+        client: httpx.AsyncClient | None = None,
+        limit: int = 25,
+        include_internships: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Fetch live tech & internship jobs concurrently across Remotive, Arbeitnow, Greenhouse, Lever, and Ashby."""
+        effective_limit = max(1, int(limit))
+
+        async def _collect(active_client: httpx.AsyncClient) -> list[dict[str, Any]]:
+            fetchers = self._build_extended_fetchers(
+                active_client,
+                effective_limit,
+                include_internships=include_internships,
+            )
+            results = await asyncio.gather(
+                *(fetcher() for _, fetcher in fetchers),
+                return_exceptions=True,
+            )
+            collected: list[dict[str, Any]] = []
+            seen_keys: set[tuple[str, str]] = set()
+            for res in results:
+                if isinstance(res, BaseException):
+                    continue
+                sliced_jobs, _ = res
+                for job in sliced_jobs:
+                    key = (str(job["source"]), str(job["external_id"]))
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    collected.append(job)
+            if include_internships:
+                collected.sort(
+                    key=lambda j: 0
+                    if _is_intern_job(j)
+                    else (1 if j.get("experience_level") == "junior" else 2)
+                )
+            return collected
+
+        if client is not None:
+            return await _collect(client)
+
+        client_cls = _resolve_async_client_cls()
+        async with client_cls(timeout=15.0) as owned_client:
+            return await _collect(owned_client)
 
     async def _process_source(
         self,
@@ -939,18 +1519,11 @@ class IngestionService:
             "embedding_calls_saved": len(unchanged_ids),
         }
 
-    async def sync_all_sources(
+    async def _run_sources_sync(
         self,
-        session: AsyncSession | None = None,
-        limit: int | None = None,
+        source_fetchers: list[tuple[str, Any]],
+        session: AsyncSession | None,
     ) -> SyncRunSummary:
-        """Fetch all configured sources, deduplicate by SHA-256 content hash, and soft-expire stale rows."""
-        effective_limit = (
-            limit if limit is not None else int(self.settings.INGESTION_DEFAULT_LIMIT)
-        )
-        if effective_limit <= 0:
-            raise ValueError("limit must be >= 1")
-
         started_at = datetime.now(timezone.utc)
         run_id: UUID = uuid.uuid4()
 
@@ -969,39 +1542,24 @@ class IngestionService:
             "embedding_calls_saved": 0,
         }
 
-        client_cls = _resolve_async_client_cls()
-        async with client_cls(timeout=20.0) as client:
-            source_fetchers: list[tuple[str, Any]] = [
-                ("remotive", lambda: self.fetch_remotive(client, effective_limit)),
-                ("arbeitnow", lambda: self.fetch_arbeitnow(client, effective_limit)),
-            ]
-            for slug in self.settings.greenhouse_slug_list:
-                source_name = f"greenhouse:{slug}"
-                source_fetchers.append(
-                    (
-                        source_name,
-                        lambda s=slug: self.fetch_greenhouse_board(client, s, effective_limit),
-                    )
-                )
+        for source_name, fetcher in source_fetchers:
+            sources_attempted.append(source_name)
+            try:
+                sliced_jobs, all_seen_ids = await fetcher()
+            except Exception as exc:
+                sources_failed.append(source_name)
+                errors.append(f"{source_name}: {exc}")
+                continue
 
-            for source_name, fetcher in source_fetchers:
-                sources_attempted.append(source_name)
-                try:
-                    sliced_jobs, all_seen_ids = await fetcher()
-                except Exception as exc:
-                    sources_failed.append(source_name)
-                    errors.append(f"{source_name}: {exc}")
-                    continue
-
-                sources_succeeded.append(source_name)
-                metrics = await self._process_source(
-                    source=source_name,
-                    sliced_jobs=sliced_jobs,
-                    all_seen_ids=all_seen_ids,
-                    session=session,
-                )
-                for k, v in metrics.items():
-                    totals[k] += v
+            sources_succeeded.append(source_name)
+            metrics = await self._process_source(
+                source=source_name,
+                sliced_jobs=sliced_jobs,
+                all_seen_ids=all_seen_ids,
+                session=session,
+            )
+            for k, v in metrics.items():
+                totals[k] += v
 
         finished_at = datetime.now(timezone.utc)
         if not sources_failed:
@@ -1065,6 +1623,62 @@ class IngestionService:
 
         return summary
 
+    async def sync_all_sources(
+        self,
+        session: AsyncSession | None = None,
+        limit: int | None = None,
+    ) -> SyncRunSummary:
+        """Fetch configured default sources (Remotive, Arbeitnow, Greenhouse), dedup, and soft-expire stale rows."""
+        effective_limit = (
+            limit if limit is not None else int(self.settings.INGESTION_DEFAULT_LIMIT)
+        )
+        if effective_limit <= 0:
+            raise ValueError("limit must be >= 1")
+
+        client_cls = _resolve_async_client_cls()
+        async with client_cls(timeout=20.0) as client:
+            source_fetchers: list[tuple[str, Any]] = [
+                ("remotive", lambda: self.fetch_remotive(client, effective_limit)),
+                ("arbeitnow", lambda: self.fetch_arbeitnow(client, effective_limit)),
+            ]
+            for slug in self.settings.greenhouse_slug_list:
+                source_name = f"greenhouse:{slug}"
+                source_fetchers.append(
+                    (
+                        source_name,
+                        lambda s=slug: self.fetch_greenhouse_board(client, s, effective_limit),
+                    )
+                )
+            return await self._run_sources_sync(source_fetchers, session=session)
+
+    async def sync_extended_sources(
+        self,
+        session: AsyncSession | None = None,
+        limit: int | None = None,
+        include_internships: bool = True,
+        lever_slugs: list[str] | tuple[str, ...] | None = None,
+        ashby_slugs: list[str] | tuple[str, ...] | None = None,
+        extra_greenhouse_slugs: list[str] | tuple[str, ...] | None = None,
+    ) -> SyncRunSummary:
+        """Sync extended zero-auth ATS feeds (Remotive, Arbeitnow, Greenhouse+, Lever, Ashby)."""
+        effective_limit = (
+            limit if limit is not None else int(self.settings.INGESTION_DEFAULT_LIMIT)
+        )
+        if effective_limit <= 0:
+            raise ValueError("limit must be >= 1")
+
+        client_cls = _resolve_async_client_cls()
+        async with client_cls(timeout=20.0) as client:
+            source_fetchers = self._build_extended_fetchers(
+                client,
+                effective_limit,
+                include_internships=include_internships,
+                lever_slugs=lever_slugs,
+                ashby_slugs=ashby_slugs,
+                extra_greenhouse_slugs=extra_greenhouse_slugs,
+            )
+            return await self._run_sources_sync(source_fetchers, session=session)
+
     async def sync(
         self,
         session: AsyncSession | None = None,
@@ -1074,31 +1688,87 @@ class IngestionService:
         return await self.sync_all_sources(session=session, limit=limit)
 
 
+async def _run_sync_with_optional_db(
+    runner: Any,
+    session: AsyncSession | None = None,
+    strict_db: bool = False,
+) -> SyncRunSummary:
+    if session is not None:
+        return await runner(session)
+
+    session_factory = None
+    db_reachable = False
+    probe_exc: Exception | None = None
+    try:
+        session_factory = get_session_factory()
+
+        async def _ping() -> None:
+            async with session_factory() as probe_session:
+                await probe_session.execute(text("SELECT 1"))
+
+        await asyncio.wait_for(_ping(), timeout=2.5)
+        db_reachable = True
+    except Exception as exc:
+        probe_exc = exc
+        db_reachable = False
+
+    if not db_reachable:
+        if strict_db and probe_exc is not None:
+            raise probe_exc
+        return await runner(None)
+
+    assert session_factory is not None
+    async with session_factory() as owned_session:
+        return await runner(owned_session)
+
+
 async def sync_jobs(
     session: AsyncSession | None = None,
     limit: int | None = None,
     settings: Settings | None = None,
     llm_client: LLMClient | None = None,
+    strict_db: bool = False,
 ) -> SyncRunSummary:
     """Convenience entrypoint for running a full multi-source ingestion sync."""
     service = IngestionService(settings=settings, llm_client=llm_client)
-    if session is not None:
-        return await service.sync_all_sources(session=session, limit=limit)
+    return await _run_sync_with_optional_db(
+        lambda s: service.sync_all_sources(session=s, limit=limit),
+        session=session,
+        strict_db=strict_db,
+    )
 
-    try:
-        session_factory = get_session_factory()
-        async with session_factory() as owned_session:
-            return await service.sync_all_sources(session=owned_session, limit=limit)
-    except Exception:
-        return await service.sync_all_sources(session=None, limit=limit)
+
+async def sync_extended_jobs(
+    session: AsyncSession | None = None,
+    limit: int | None = None,
+    settings: Settings | None = None,
+    llm_client: LLMClient | None = None,
+    strict_db: bool = False,
+    include_internships: bool = True,
+) -> SyncRunSummary:
+    """Convenience entrypoint for syncing extended ATS feeds including Lever and Ashby."""
+    service = IngestionService(settings=settings, llm_client=llm_client)
+    return await _run_sync_with_optional_db(
+        lambda s: service.sync_extended_sources(
+            session=s, limit=limit, include_internships=include_internships
+        ),
+        session=session,
+        strict_db=strict_db,
+    )
 
 
 run_ingestion_sync = sync_jobs
 
 __all__ = [
     "REMOTIVE_API_URL",
+    "REMOTIVE_EXTENDED_API_URL",
     "ARBEITNOW_API_URL",
     "GREENHOUSE_API_URL_TEMPLATE",
+    "LEVER_API_URL_TEMPLATE",
+    "ASHBY_API_URL_TEMPLATE",
+    "EXTENDED_GREENHOUSE_SLUGS",
+    "DEFAULT_LEVER_SLUGS",
+    "DEFAULT_ASHBY_SLUGS",
     "USD_TO_INR_RATE",
     "AsyncClient",
     "IngestionService",
@@ -1112,5 +1782,6 @@ __all__ = [
     "compute_job_content_hash",
     "build_embedding_text",
     "sync_jobs",
+    "sync_extended_jobs",
     "run_ingestion_sync",
 ]
